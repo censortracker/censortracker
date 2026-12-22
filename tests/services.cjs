@@ -1212,6 +1212,19 @@ for (const outcome of ['success', 'no private permission', 'sync failure', 'rout
   })
 }
 
+test('enabling the registry asks for a due-only registry sync', async () => {
+  const state = fixture({ storage: { useRegistry: false }, mocks: { utilities: {} } })
+  const options = []
+  const { setRegistryEnabled } = loadOperations({
+    registry: { default: state.load('registry').default },
+    proxy: { default: { setProxy: async () => {} } },
+    server: { synchronize: async value => { options.push(value) } },
+  })
+  await setRegistryEnabled(true)
+  assert.equal(state.storage.useRegistry, true)
+  assert.deepEqual(JSON.parse(JSON.stringify(options)), [{ syncRegistry: 'due' }])
+})
+
 test('the last registry choice survives an earlier pending download', async () => {
   const state = fixture({ storage: { useRegistry: false }, mocks: { utilities: {} } })
   let release, started

@@ -675,6 +675,61 @@ test('successful registry update replaces cached data', async () => {
   assert.deepEqual(state.storage.serviceErrors, [])
 })
 
+const registryServices = urls => ({ 'service-request': { requestService: async url => {
+  urls.push(url)
+  return { data: url.includes('/api/config/') ? { customRegistryUrl: null }
+    : url.includes('disseminators') ? [] : ['new.example'] }
+} } })
+const downloaded = { currentRegionCode: 'RU', registryRegionCode: 'RU', domains: ['old.example'] }
+
+test('a successful registry download records its time', async () => {
+  const state = fixture({ storage: downloaded, mocks: registryServices([]) })
+  const before = Date.now()
+  await state.load('server').synchronizeInBackground({ syncProxy: false })
+  assert.ok(state.storage.registryCheckedAt >= before)
+})
+
+test('a failed registry download does not record its time', async () => {
+  const state = fixture({ storage: { ...downloaded, registryCheckedAt: 5 },
+    mocks: { 'service-request': { requestService: async () => { throw new Error('offline') } } } })
+  await state.load('server').synchronizeInBackground({ syncProxy: false })
+  assert.equal(state.storage.registryCheckedAt, 5)
+})
+
+test('a due-only sync skips a fresh registry when updates are disabled', async () => {
+  const urls = []
+  const state = fixture({ mocks: registryServices(urls), storage: { ...downloaded,
+    registryUpdateInterval: 0, registryCheckedAt: Date.now(),
+    serviceErrors: ['Proxy list: offline'], serviceRouteError: 'kept' } })
+  await state.load('server').synchronizeInBackground({ syncProxy: false, syncRegistry: 'due' })
+  assert.deepEqual(urls, [])
+  assert.deepEqual(state.storage.domains, ['old.example'])
+  assert.deepEqual(state.storage.serviceErrors, ['Proxy list: offline'])
+  assert.equal(state.storage.serviceRouteError, 'kept')
+})
+
+for (const [name, storage] of [
+  ['after two weeks', { registryUpdateInterval: 0, registryCheckedAt: Date.now() - 20160 * 60000 }],
+  ['when never checked', { registryUpdateInterval: 0 }],
+  ['with a chosen period', { registryUpdateInterval: 60, registryCheckedAt: Date.now() }],
+]) {
+  test(`a due-only sync downloads the registry ${name}`, async () => {
+    const state = fixture({ storage: { ...downloaded, ...storage }, mocks: registryServices([]) })
+    await state.load('server').synchronizeInBackground({ syncProxy: false, syncRegistry: 'due' })
+    assert.deepEqual(state.storage.domains, ['new.example'])
+  })
+}
+
+test('a due-only sync still refreshes the proxy list', async () => {
+  const urls = []
+  const state = fixture({ mocks: { 'service-request': { requestService: async url => {
+    urls.push(url)
+    throw new Error('offline')
+  } } }, storage: { ...downloaded, registryUpdateInterval: 0, registryCheckedAt: Date.now() } })
+  await state.load('server').synchronizeInBackground({ syncRegistry: 'due' })
+  assert.deepEqual(urls, ['https://cozyquokka.net/api/proxy-list/'])
+})
+
 for (const [data, expected, status, skipped] of [
   [['valid.example', 'olbplxx-specialistudospecialistudospeciali-specialistudo.xn--click   -66gc5anake5ijjnbcs0m', null], ['valid.example'], 'ready', 2],
   [[], [], 'empty', 0],

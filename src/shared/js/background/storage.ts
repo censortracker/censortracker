@@ -29,6 +29,7 @@ export interface StorageState extends SettingsData {
   registryRegionCode: string
   registryStatus: { state: string; skipped: number; error: string } | null
   registryCache: BuiltinRegistryCache | null
+  registryCheckedAt: number
   proxyChecks: Record<string, ProxyCheck>
   proxyFailures: Record<string, ProxyFailure>
   proxyCheckRun: ProxyCheckRun

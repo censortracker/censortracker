@@ -1157,6 +1157,21 @@ for (const outcome of ['success', 'no private permission', 'sync failure', 'rout
   })
 }
 
+test('a backup restore without data consent applies settings and skips the service sync', async () => {
+  for (const accepted of [false, true]) {
+    const state = fixture({ storage: { dataConsent: accepted ? { version: 1, accepted } : null, ignoredHosts: ['old.example'] } })
+    let syncs = 0
+    const { restoreSettings } = loadOperations({
+      'browser-api': { default: state.browser }, settings: { default: state.load('settings').default },
+      server: { synchronize: async () => { syncs++ } },
+      proxy: { default: { syncLocalProxyInBackground: async () => {}, setProxyInBackground: async () => true, setProxy: async () => true } },
+    })
+    await restoreSettings({ formatVersion: 1, settings: { ignoredHosts: ['restored.example'] } })
+    assert.deepEqual(state.storage.ignoredHosts, ['restored.example'])
+    assert.equal(syncs, accepted ? 1 : 0)
+  }
+})
+
 test('the last registry choice survives an earlier pending download', async () => {
   const state = fixture({ storage: { useRegistry: false }, mocks: { utilities: {} } })
   let release, started

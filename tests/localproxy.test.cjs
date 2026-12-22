@@ -101,3 +101,81 @@ for (const key of ['useLocalProxy', 'useProxy', 'enableExtension']) {
     assert.equal(storage.localProxyURI, undefined)
   })
 }
+
+test('local API falls back to the second port and remembers the one that answered', async () => {
+  const axiosPath = require.resolve('axios')
+  const realAxios = require.cache[axiosPath]
+  const calls = []
+  let listeningPort = 29490
+  const fakeAxios = async ({ url }) => {
+    calls.push(url)
+    if (!url.startsWith(`http://localhost:${listeningPort}/`)) {
+      throw new Error('connect ECONNREFUSED')
+    }
+    return { data: { status: 'ok', proxyPort: 10808 } }
+  }
+  fakeAxios.isAxiosError = () => false
+  require.cache[axiosPath] = { id: axiosPath, filename: axiosPath, loaded: true, exports: fakeAxios }
+  try {
+    const client = load('background/localproxy', {
+      'browser-api': { default: {} },
+      'data-consent': { withDataConsent: request => request(), isConsentError: () => false },
+    }).default
+
+    assert.equal(await client.ping(), 10808)
+    assert.equal(await client.ping(), 10808)
+    assert.deepEqual(calls, [
+      'http://localhost:49490/api/v1/ping',
+      'http://localhost:29490/api/v1/ping',
+      'http://localhost:29490/api/v1/ping',
+    ])
+
+    listeningPort = 49490
+    calls.length = 0
+    assert.equal(await client.ping(), 10808)
+    assert.deepEqual(calls, [
+      'http://localhost:29490/api/v1/ping',
+      'http://localhost:49490/api/v1/ping',
+    ])
+
+    listeningPort = 0
+    assert.equal(await client.ping(), null)
+  } finally {
+    require.cache[axiosPath] = realAxios
+  }
+})
+
+test('local API does not try the second port after an HTTP error or a consent error', async () => {
+  const axiosPath = require.resolve('axios')
+  const realAxios = require.cache[axiosPath]
+  const calls = []
+  let failure
+  const fakeAxios = async ({ url }) => {
+    calls.push(url)
+    throw failure
+  }
+  fakeAxios.isAxiosError = error => Boolean(error.isAxiosError)
+  require.cache[axiosPath] = { id: axiosPath, filename: axiosPath, loaded: true, exports: fakeAxios }
+  try {
+    const client = load('background/localproxy', {
+      'browser-api': { default: {} },
+      'data-consent': {
+        withDataConsent: request => request(),
+        isConsentError: error => Boolean(error.consent),
+      },
+    }).default
+
+    failure = Object.assign(new Error('Request failed with status code 500'), {
+      isAxiosError: true, response: { status: 500 },
+    })
+    assert.equal(await client.ping(), null)
+    assert.deepEqual(calls, ['http://localhost:49490/api/v1/ping'])
+
+    calls.length = 0
+    failure = Object.assign(new Error('Consent required'), { consent: true })
+    await assert.rejects(client.ping(), failure)
+    assert.deepEqual(calls, ['http://localhost:49490/api/v1/ping'])
+  } finally {
+    require.cache[axiosPath] = realAxios
+  }
+})

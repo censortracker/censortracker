@@ -5,6 +5,8 @@ import { errorMessage } from './value'
 
 interface LocalProxyResponse { status?: string; proxyPort?: number }
 
+const API_PORTS = [49490, 29490]
+
 const validPort = (port: unknown): port is number => typeof port === 'number' &&
   Number.isInteger(port) && port > 0 && port <= 65535
 
@@ -12,6 +14,8 @@ const validPort = (port: unknown): port is number => typeof port === 'number' &&
  * ProxyClient handles API communication with the proxy server.
  */
 class ProxyClient {
+  private apiPorts = API_PORTS
+
   /**
    * Sends an HTTP request to the API using axios.
    * @param {string} method - HTTP method (GET, POST, etc.).
@@ -25,28 +29,40 @@ class ProxyClient {
     body: Record<string,
       unknown> | null = null,
     timeout = 3500) {
-    const url = `http://localhost:49490/api/v1${endpoint}`
-    const options = {
-      method,
-      url,
-      headers: {
-        'Content-Type': 'application/json',
-      },
-      timeout,
-      ...(body && { data: body }),
+    let lastError: unknown
+
+    for (const port of this.apiPorts) {
+      const url = `http://localhost:${port}/api/v1${endpoint}`
+      const options = {
+        method,
+        url,
+        headers: {
+          'Content-Type': 'application/json',
+        },
+        timeout,
+        ...(body && { data: body }),
+      }
+
+      try {
+        const response = await withDataConsent((signal) =>
+          axios<LocalProxyResponse>({ ...options, signal }))
+
+        this.apiPorts = [port, ...API_PORTS.filter((other) => other !== port)]
+        return response.data
+      } catch (error) {
+        console.error(
+          `[ProxyClient] Request failed: ${method} ${url} - ${errorMessage(error)}`,
+        )
+        const answered = axios.isAxiosError(error) && error.response
+
+        if (isConsentError(error) || answered) {
+          throw error
+        }
+        lastError = error
+      }
     }
 
-    try {
-      const response = await withDataConsent((signal) =>
-        axios<LocalProxyResponse>({ ...options, signal }))
-
-      return response.data
-    } catch (error) {
-      console.error(
-        `[ProxyClient] Request failed: ${method} ${url} - ${errorMessage(error)}`,
-      )
-      throw error
-    }
+    throw lastError
   }
 
   /**

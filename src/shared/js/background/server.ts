@@ -234,8 +234,9 @@ const fetchRegistry = async (config: RegionConfig, mirrors: ServiceMirrors) => {
   const { validators } = cache
 
   if (registryRegionCode !== countryCode) {
+    // The previous region's check time does not cover the new one.
     await setRegistryState({
-      domains: [], registryRegionCode: countryCode,
+      domains: [], registryRegionCode: countryCode, registryCheckedAt: 0,
     })
     await ProxyManager.setProxy()
   }
@@ -393,7 +394,9 @@ export const synchronizeInBackground = (options: SynchronizeOptions = {}) => {
         currentRegionCode: region.countryCode,
         currentRegionName: region.countryName,
         ...(region.countryCode && region.countryCode !== previousRegion ? {
-          domains: [], registryRegionCode: region.countryCode,
+          domains: [],
+          registryRegionCode: region.countryCode,
+          registryCheckedAt: 0,
         } : {}),
       })
       await ProxyManager.setProxy()

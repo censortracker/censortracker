@@ -720,6 +720,22 @@ for (const [name, storage] of [
   })
 }
 
+test('a failed region change is retried by the next due-only sync', async () => {
+  let online = false
+  const state = fixture({ storage: { ...downloaded, registryUpdateInterval: 0, registryCheckedAt: Date.now() },
+    mocks: { 'service-request': { requestService: async url => {
+      if (!online) throw new Error('offline')
+      return { data: url.includes('/api/config/') ? { customRegistryUrl: null }
+        : url.includes('disseminators') ? [] : ['new.example'] }
+    } } } })
+  const { synchronizeInBackground } = state.load('server')
+  await synchronizeInBackground({ syncProxy: false, region: { countryCode: 'UA', countryName: 'Ukraine' } })
+  assert.deepEqual(state.storage.domains, [])
+  online = true
+  await synchronizeInBackground({ syncProxy: false, syncRegistry: 'due' })
+  assert.deepEqual(state.storage.domains, ['new.example'])
+})
+
 test('a due-only sync still refreshes the proxy list', async () => {
   const urls = []
   const state = fixture({ mocks: { 'service-request': { requestService: async url => {

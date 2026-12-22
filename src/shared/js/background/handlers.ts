@@ -11,7 +11,10 @@ import type { ProxyErrorDetails } from './proxy-recovery'
 import { recoverProxy, RECOVERY_ALARM, retryFailedProxies } from './proxy-recovery'
 import { withProxyLock } from './proxy-route'
 import Registry from './registry'
-import { defaultRegistryUpdateInterval, validRegistryUpdateInterval } from './registry-update-data'
+import {
+  defaultRegistryUpdateInterval, shadowRegistryCheckMinutes,
+  validRegistryUpdateInterval,
+} from './registry-update-data'
 import * as server from './server'
 import { MIRRORS_ALARM, refreshServiceMirrors, scheduleServiceMirrors } from './service-mirrors'
 import Settings from './settings'
@@ -91,7 +94,7 @@ export const handleOnAlarm = async ({ name }: { name: string }) => {
     const proxyingEnabled = await ProxyManager.isEnabled()
 
     if (proxyingEnabled && await Settings.extensionEnabled()) {
-      await server.synchronize({ syncProxy: false })
+      await server.synchronize({ syncProxy: false, syncRegistry: 'due' })
       await ProxyManager.setProxy()
     }
   } else {
@@ -142,7 +145,7 @@ const refreshAfterStartup = () => {
     if (!await hasDataConsent() || !await Settings.extensionEnabled()) {
       return
     }
-    await server.synchronize()
+    await server.synchronize({ syncRegistry: 'due' })
     if (await ProxyManager.isEnabled() && await Settings.extensionEnabled()) {
       await ProxyManager.setProxy()
     }
@@ -160,8 +163,12 @@ export const scheduleRegistryUpdates = async () => {
   })
   const minutes = registryUpdateInterval ?? defaultRegistryUpdateInterval
 
-  if (validRegistryUpdateInterval(minutes) && minutes > 0) {
-    await Task.schedule([{ name: TaskType.UPDATE_REGISTRY, minutes }])
+  if (validRegistryUpdateInterval(minutes)) {
+    // Disabled updates keep a daily check for the two-week refresh.
+    await Task.schedule([{
+      name: TaskType.UPDATE_REGISTRY,
+      minutes: minutes > 0 ? minutes : shadowRegistryCheckMinutes,
+    }])
   } else {
     await browser.alarms.clear(TaskType.UPDATE_REGISTRY)
   }

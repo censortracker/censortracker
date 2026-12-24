@@ -1,30 +1,18 @@
 import browser, { getDetailedBrowserInfo } from './browser-api'
 import { parseProxyAddress } from './proxy-address'
-import type { ProxyRecord } from './proxy-record'
-import { MAX_PROXIES, newProxyId, proxyKey, validateProxy } from './proxy-record'
 import { settingsDefaults, validateSettings } from './settings-data'
 
-// The issued proxy goes into a backup as a proxy of the user's own, so that
-// another installation can use it. The knock address is not exported.
-const withIssuedProxy = (
-  proxies: ProxyRecord[], address: unknown, date: string,
-) => {
+// The proxy issued by the service goes into a backup as a preference, so
+// that another installation asks the service for the same managed proxy.
+const issuedProxy = (address: unknown) => {
   try {
-    const issued = validateProxy({
-      id: newProxyId(),
-      name: `Censor Tracker ${date}`,
-      protocol: 'HTTPS',
-      ...parseProxyAddress(address),
-    })
+    const { host, port } = parseProxyAddress(address)
 
-    if (proxies.length < MAX_PROXIES &&
-      !proxies.some((proxy) => proxyKey(proxy) === proxyKey(issued))) {
-      return [...proxies, issued]
-    }
+    return { preferredProxy: `${host}:${port}` }
   } catch (error) {
     // No managed endpoint has been issued yet.
+    return {}
   }
-  return proxies
 }
 
 class Settings {
@@ -98,21 +86,17 @@ class Settings {
     const { version, manifest_version: manifestVersion } =
       browser.runtime.getManifest()
     const storage = await browser.storage.local.get(null)
-    const settings = validateSettings(storage)
-    const exportedAt = new Date().toISOString()
 
     return {
       formatVersion: 1,
-      exportedAt,
+      exportedAt: new Date().toISOString(),
       extensionVersion: version,
       browser: await getDetailedBrowserInfo(),
       manifestVersion,
       settings: {
         ...settingsDefaults,
-        ...settings,
-        proxies: withIssuedProxy(
-          settings.proxies, storage.proxyServerURI, exportedAt.slice(0, 10),
-        ),
+        ...validateSettings(storage),
+        ...issuedProxy(storage.proxyServerURI),
       },
     }
   }

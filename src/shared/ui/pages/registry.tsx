@@ -25,12 +25,15 @@ const regionDefaults = {
   registryRegionCode: '',
 }
 
-const Dropdown = ({ id, labelId, text, selected, options, onSelect }: {
+const Dropdown = ({
+  id, labelId, text, selected, options, disabled, onSelect,
+}: {
   id: string
   labelId: string
   text: string
   selected: string
   options: { value: string; label: string }[]
+  disabled: boolean
   onSelect: (value: string) => void
 }) => {
   const [expanded, setExpanded] = useState(false)
@@ -59,7 +62,7 @@ const Dropdown = ({ id, labelId, text, selected, options, onSelect }: {
       }
     }}>
     <button type="button" class={selectStyles['select-toggle']} id={id}
-      aria-haspopup="listbox" aria-expanded={expanded}
+      aria-haspopup="listbox" aria-expanded={expanded} disabled={disabled}
       onClick={() => setExpanded(!expanded)}>{text}</button>
     <div class={selectStyles['select-dropdown']}>
       <ul class={selectStyles['select-options']} role="listbox"
@@ -85,6 +88,7 @@ export const RegistryPage = () => {
     () => browser.storage.local.get(regionDefaults),
     Object.keys(regionDefaults),
   )
+  // A running action ignores new ones, so every control waits for it.
   const { busy, error, run } = useAction()
   const code = value?.currentRegionCode || value?.registryRegionCode
   const country = value?.currentRegionName
@@ -112,6 +116,7 @@ export const RegistryPage = () => {
     <SettingsHeader title="optionsRegistryTitle" />
     <div class={styles.checkbox__group}>
       <Toggle id="useRegistryCheckbox" title="useRegistry" checked={value?.useRegistry ?? false}
+        disabled={busy}
         onChange={(checked) => run(() => callBackground('setRegistryEnabled', checked), refresh)} />
       <div class={styles['main-page__about']}>
         <div class={styles.use_proxy__text}>{getMessage('useRegistryDesc')}</div>
@@ -124,7 +129,8 @@ export const RegistryPage = () => {
       <div class={styles.description}>{getMessage('registryUpdateIntervalDesc')}</div>
       <Dropdown id="registryUpdateToggle" labelId="registryUpdateIntervalTitle"
         text={intervals.find((option) => option.value === interval)?.label ?? ''}
-        selected={interval} options={intervals} onSelect={chooseInterval} />
+        selected={interval} options={intervals} disabled={busy}
+        onSelect={chooseInterval} />
       <div class={styles['settings-actions']}>
         <Button id="downloadRegistryNow" disabled={busy}
           onClick={() => run(() => callBackground('updateRegistry'), refresh)}>
@@ -136,7 +142,7 @@ export const RegistryPage = () => {
       <div class={styles.option__title} id="selectRegionTitle">{getMessage('registrySelectRegionTitle')}</div>
       <div class={styles.description}>{getMessage('registrySelectRegionDesc')}</div>
       <Dropdown id="select-toggle" labelId="selectRegionTitle" text={country}
-        selected={code || 'AUTO'} onSelect={chooseRegion}
+        selected={code || 'AUTO'} disabled={busy} onSelect={chooseRegion}
         options={regions.map((region) => ({
           value: region, label: getMessage(`country${region}`),
         }))} />

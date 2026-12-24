@@ -6,6 +6,7 @@ import ProxyManager from './proxy'
 import type { RegistryCache } from './registry-request'
 import { isRegistryCancellation } from './registry-request'
 import { refreshRegistrySource } from './registry-source'
+import { defaultRegistryUpdateInterval, registryRefreshDue } from './registry-update-data'
 import type { RegionConfig, ServiceProxy } from './service-config'
 import {
   getRegionConfig,
@@ -29,7 +30,8 @@ Partial<RegistryCache> & { skipped: number }>>
   updatedAt?: number
 }
 export interface SynchronizeOptions {
-  syncRegistry?: boolean
+  // 'due' skips a fresh registry when scheduled updates are disabled.
+  syncRegistry?: boolean | 'due'
   syncProxy?: boolean
   region?: { countryCode: string; countryName: string }
 }
@@ -232,8 +234,9 @@ const fetchRegistry = async (config: RegionConfig, mirrors: ServiceMirrors) => {
   const { validators } = cache
 
   if (registryRegionCode !== countryCode) {
+    // The previous region's check time does not cover the new one.
     await setRegistryState({
-      domains: [], registryRegionCode: countryCode,
+      domains: [], registryRegionCode: countryCode, registryCheckedAt: 0,
     })
     await ProxyManager.setProxy()
   }
@@ -330,6 +333,7 @@ const fetchRegistry = async (config: RegionConfig, mirrors: ServiceMirrors) => {
     ...(changed || !domainsRevision ? { domains } : {}),
     ...(cacheChanged ? { registryCache: cache } : {}),
     registryRegionCode: countryCode,
+    ...(errors.length === 0 ? { registryCheckedAt: Date.now() } : {}),
     registryStatus: {
       state: errors.length > 0 ? 'unavailable' : state,
       skipped,
@@ -348,7 +352,24 @@ export const synchronizeInBackground = (options: SynchronizeOptions = {}) => {
     if (!await hasDataConsent()) {
       throw new ConsentRequiredError()
     }
-    const { syncRegistry = true, syncProxy = true, region } = options
+    const { syncProxy = true, region } = options
+    let { syncRegistry = true } = options
+
+    if (syncRegistry === 'due') {
+      const { registryUpdateInterval, registryCheckedAt } =
+        await browser.storage.local.get({
+          registryUpdateInterval: defaultRegistryUpdateInterval,
+          registryCheckedAt: 0,
+        })
+
+      syncRegistry = registryRefreshDue(
+        registryUpdateInterval, registryCheckedAt, Date.now(),
+      )
+    }
+    if (!syncProxy && !syncRegistry && !region) {
+      // Nothing to request; keep the errors of the previous synchronization.
+      return
+    }
     const mirrors = await getServiceMirrors()
     const failures: string[] = []
     const run = async (name: string, task: () => Promise<unknown>) => {
@@ -373,7 +394,9 @@ export const synchronizeInBackground = (options: SynchronizeOptions = {}) => {
         currentRegionCode: region.countryCode,
         currentRegionName: region.countryName,
         ...(region.countryCode && region.countryCode !== previousRegion ? {
-          domains: [], registryRegionCode: region.countryCode,
+          domains: [],
+          registryRegionCode: region.countryCode,
+          registryCheckedAt: 0,
         } : {}),
       })
       await ProxyManager.setProxy()

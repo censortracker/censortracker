@@ -71,7 +71,7 @@ export const resetSettings = async () => {
 export const setRegistryEnabled = async (enabled: boolean) => {
   if (enabled) {
     await Registry.enableRegistry()
-    await synchronize()
+    await synchronize({ syncRegistry: 'due' })
   } else {
     await Registry.disableRegistry()
   }

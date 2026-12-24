@@ -1,5 +1,19 @@
 import browser, { getDetailedBrowserInfo } from './browser-api'
+import { parseProxyAddress } from './proxy-address'
 import { settingsDefaults, validateSettings } from './settings-data'
+
+// The proxy issued by the service goes into a backup as a preference, so
+// that another installation asks the service for the same managed proxy.
+const issuedProxy = (address: unknown) => {
+  try {
+    const { host, port } = parseProxyAddress(address)
+
+    return { preferredProxy: `${host}:${port}` }
+  } catch (error) {
+    // No managed endpoint has been issued yet.
+    return {}
+  }
+}
 
 class Settings {
   getName () {
@@ -71,6 +85,7 @@ class Settings {
   async exportSettings () {
     const { version, manifest_version: manifestVersion } =
       browser.runtime.getManifest()
+    const storage = await browser.storage.local.get(null)
 
     return {
       formatVersion: 1,
@@ -80,7 +95,8 @@ class Settings {
       manifestVersion,
       settings: {
         ...settingsDefaults,
-        ...validateSettings(await browser.storage.local.get(null)),
+        ...validateSettings(storage),
+        ...issuedProxy(storage.proxyServerURI),
       },
     }
   }

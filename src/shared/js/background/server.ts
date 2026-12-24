@@ -1,8 +1,10 @@
 import { forEachBatch } from './batches'
 import browser from './browser-api'
 import { ConsentRequiredError, hasDataConsent } from './data-consent'
+import { normalizeHostname } from './hostname'
 import { setRegistryState } from './index-cache'
 import ProxyManager from './proxy'
+import { parseProxyAddress } from './proxy-address'
 import type { RegistryCache } from './registry-request'
 import { isRegistryCancellation } from './registry-request'
 import { refreshRegistrySource } from './registry-source'
@@ -89,6 +91,19 @@ const selectProxy = (proxies: ServiceProxy[]) => {
   return proxies[proxies.length - 1]
 }
 
+// A restored backup can ask for a managed proxy, but only the service list
+// can supply one: an unlisted, inactive or failed address is ignored.
+const findPreferred = (proxies: ServiceProxy[], preferred: unknown) => {
+  try {
+    const wanted = parseProxyAddress(preferred)
+
+    return proxies.find(({ server, port }) =>
+      normalizeHostname(server) === wanted.host && Number(port) === wanted.port)
+  } catch (error) {
+    return undefined
+  }
+}
+
 /**
  * Fetches available configurations and selects a proxy server.
  * @returns {Promise<void>} Resolves when the proxy is selected.
@@ -125,7 +140,10 @@ const fetchProxy = async (mirrors: ServiceMirrors) => {
       await browser.storage.local.set({ badProxies: [] })
     }
 
-    const proxy = selectProxy(availableProxies)
+    const { preferredProxy } =
+      await browser.storage.local.get({ preferredProxy: '' })
+    const proxy = findPreferred(availableProxies, preferredProxy) ??
+      selectProxy(availableProxies)
 
     if (!proxy) {
       throw new Error('No active proxy servers are available')

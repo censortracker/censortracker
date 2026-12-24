@@ -29,6 +29,10 @@ export const importSettings = (settings: unknown) => withProxyLock(async () => {
 export const restoreSettings = async (settings: unknown) => {
   await importSettings(settings)
   await ProxyManager.setProxy()
+  // A backup cannot grant consent; the restored settings are already saved.
+  if (!await hasDataConsent()) {
+    return
+  }
   await synchronize({ syncRegistry: true })
   await ProxyManager.setProxy()
 }

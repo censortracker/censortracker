@@ -1157,6 +1157,46 @@ for (const outcome of ['success', 'no private permission', 'sync failure', 'rout
   })
 }
 
+test('the managed proxy follows a restored preference only while the service lists it', async () => {
+  const entry = (name, extra) => ({ active: true, weight: 1, server: `${name}.example`, port: 443,
+    pingHost: `knock-${name}.example`, pingPort: 8443, ...extra })
+  const cases = [
+    [{ preferredProxy: 'wanted.example:443' }, {}, 'wanted.example:443'],
+    [{ preferredProxy: 'WANTED.example:443' }, { port: '443' }, 'wanted.example:443'],
+    [{ preferredProxy: 'wanted.example:8080' }, {}, 'heavy.example:443'],
+    [{ preferredProxy: 'wanted.example:443' }, { active: false }, 'heavy.example:443'],
+    [{ preferredProxy: 'wanted.example:443', badProxies: ['wanted.example'] }, {}, 'heavy.example:443'],
+    [{ preferredProxy: 'unlisted.example:443' }, {}, 'heavy.example:443'],
+    [{ preferredProxy: 'not an address' }, {}, 'heavy.example:443'],
+    [{}, {}, 'heavy.example:443'],
+  ]
+  for (const [storage, extra, expected] of cases) {
+    const state = fixture({ storage, mocks: {
+      'service-mirrors': { getServiceMirrors: async () => [], requestMirroredService: async () => ({
+        data: [entry('heavy', { weight: 1e12 }), entry('wanted', { weight: 1e-12, ...extra })],
+      }) },
+    } })
+    await state.load('server').synchronizeInBackground({ syncRegistry: false })
+    assert.equal(state.storage.proxyServerURI, expected, JSON.stringify([storage, extra]))
+    assert.equal(state.storage.proxyPingURI, `knock-${expected.split('.')[0]}.example:8443`)
+  }
+})
+
+test('a backup restore without data consent applies settings and skips the service sync', async () => {
+  for (const accepted of [false, true]) {
+    const state = fixture({ storage: { dataConsent: accepted ? { version: 1, accepted } : null, ignoredHosts: ['old.example'] } })
+    let syncs = 0
+    const { restoreSettings } = loadOperations({
+      'browser-api': { default: state.browser }, settings: { default: state.load('settings').default },
+      server: { synchronize: async () => { syncs++ } },
+      proxy: { default: { syncLocalProxyInBackground: async () => {}, setProxyInBackground: async () => true, setProxy: async () => true } },
+    })
+    await restoreSettings({ formatVersion: 1, settings: { ignoredHosts: ['restored.example'] } })
+    assert.deepEqual(state.storage.ignoredHosts, ['restored.example'])
+    assert.equal(syncs, accepted ? 1 : 0)
+  }
+})
+
 test('the last registry choice survives an earlier pending download', async () => {
   const state = fixture({ storage: { useRegistry: false }, mocks: { utilities: {} } })
   let release, started

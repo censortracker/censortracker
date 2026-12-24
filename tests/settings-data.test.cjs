@@ -123,3 +123,29 @@ test('registry update periods accept only the offered choices', () => {
     assert.throws(() => validateSettings({ registryUpdateInterval: value }), /Invalid setting/)
   }
 })
+
+test('a backup carries the issued Censor Tracker proxy as a preference for the managed proxy', async () => {
+  const own = { id: 'own', name: 'Mine', protocol: 'HTTP', host: 'own.example', port: 8080 }
+  const storage = { proxyServerURI: 'issued.example:443', proxyPingURI: 'knock.example:8443',
+    preferredProxy: 'earlier.example:443', proxies: [own], selectedProxyIds: ['builtin'] }
+  const settings = loadSettings({ 'browser-api': { default: { storage: { local: {
+    get: async () => storage, set: async values => Object.assign(storage, plain(values)),
+  } } } } }).default
+  const backup = plain(await settings.exportSettings())
+  assert.equal(backup.settings.preferredProxy, 'issued.example:443')
+  assert.deepEqual(backup.settings.proxies, [own], 'The issued proxy must not become a separate proxy')
+  assert.equal(JSON.stringify(backup).includes('knock.example'), false)
+  // The file states a wish only: the service list decides the managed endpoint.
+  Object.assign(storage, { proxyServerURI: 'other.example:443', preferredProxy: '' })
+  await settings.importSettingsInBackground(backup)
+  assert.equal(storage.preferredProxy, 'issued.example:443')
+  assert.equal(storage.proxyServerURI, 'other.example:443')
+  assert.deepEqual(storage.proxies, [own])
+  await settings.importSettingsInBackground({ useProxy: true })
+  assert.equal(storage.preferredProxy, '')
+  await assert.rejects(settings.importSettingsInBackground({ preferredProxy: 'https://evil.example/' }))
+  await assert.rejects(settings.importSettingsInBackground({ preferredProxy: 5 }))
+  // Without an issued endpoint the saved preference is kept.
+  Object.assign(storage, { proxyServerURI: null, preferredProxy: 'earlier.example:443' })
+  assert.equal((await settings.exportSettings()).settings.preferredProxy, 'earlier.example:443')
+})

@@ -11,6 +11,7 @@ import {
 import type { RegistryCache } from './registry-request'
 import { isRegistryCancellation, requestRegistry } from './registry-request'
 import type { RegistryResponse } from './request'
+import { readBody } from './request'
 import { requestFailure, watchRequest } from './request-diagnostics'
 import type { StorageChanges, StorageState } from './storage'
 import { errorMessage, isRecord, requestError } from './value'
@@ -40,7 +41,10 @@ const proxyRouteKeys: (keyof StorageState)[] = [
   'customProxyProtocol', 'useOwnProxy', 'antizapret',
 ]
 const HEADERS_TIMEOUT = 5000
-const REQUEST_TIMEOUT = 60000
+// A download may be slow, but not silent: it continues while data arrives.
+const STALL_TIMEOUT = 15000
+const REQUEST_TIMEOUT = 180000
+const MAX_RESPONSE_BYTES = 100 * 1024 * 1024
 
 const siteChoice = async (hostname: string) => {
   if (await mustUseDirect(hostname)) {
@@ -116,7 +120,14 @@ const attemptRequest = async <T>(
     abortReason = `Timeout after ${REQUEST_TIMEOUT / 1000} seconds`
     controller.abort()
   }, REQUEST_TIMEOUT)
-  let headersTimeout: ReturnType<typeof setTimeout> | undefined
+  let idleTimeout: ReturnType<typeof setTimeout> | undefined
+  const waitFor = (what: string, limit: number) => {
+    clearTimeout(idleTimeout)
+    idleTimeout = setTimeout(() => {
+      abortReason = `Timeout: no ${what} after ${limit / 1000} seconds`
+      controller.abort()
+    }, limit)
+  }
   const onSettingsChanged = (changes: StorageChanges) => {
     if (changes.enableExtension?.newValue === false ||
       changes.useProxy?.newValue === false || changes.customProxiedDomains ||
@@ -155,10 +166,7 @@ const attemptRequest = async <T>(
         types: ['xmlhttprequest'],
       }, ['responseHeaders'])
     }
-    headersTimeout = setTimeout(() => {
-      abortReason = `Timeout: no response after ${HEADERS_TIMEOUT / 1000} seconds`
-      controller.abort()
-    }, HEADERS_TIMEOUT)
+    waitFor('response', HEADERS_TIMEOUT)
     const response = await fetch(url, {
       method,
       signal: controller.signal,
@@ -166,7 +174,7 @@ const attemptRequest = async <T>(
       redirect: allowRedirects ? 'manual' : 'error',
     })
 
-    clearTimeout(headersTimeout)
+    clearTimeout(idleTimeout)
 
     if (controller.signal.aborted) {
       throw new Error(abortReason)
@@ -191,8 +199,15 @@ const attemptRequest = async <T>(
     if (method === 'HEAD') {
       return headers
     }
+    stage = 'download'
+    const waitForData = () => waitFor('data', STALL_TIMEOUT)
+
+    waitForData()
+    const text = await readBody(response, MAX_RESPONSE_BYTES, waitForData)
+
+    clearTimeout(idleTimeout)
     stage = 'JSON parsing'
-    const data: unknown = await response.json()
+    const data: unknown = JSON.parse(text)
 
     stage = 'response validation'
     if (controller.signal.aborted) {
@@ -204,7 +219,7 @@ const attemptRequest = async <T>(
     return { data, ...headers }
   } catch (error) {
     clearTimeout(timeout)
-    clearTimeout(headersTimeout)
+    clearTimeout(idleTimeout)
     await stop(error)
     const netError = isRecord(error) && typeof error.netError === 'string'
       ? error.netError : ''
@@ -220,7 +235,7 @@ const attemptRequest = async <T>(
   } finally {
     await stop()
     clearTimeout(timeout)
-    clearTimeout(headersTimeout)
+    clearTimeout(idleTimeout)
     browser.storage.onChanged.removeListener(onSettingsChanged)
     if (allowRedirects) {
       controller.signal.removeEventListener('abort', headersReceived)

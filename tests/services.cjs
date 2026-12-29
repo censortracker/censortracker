@@ -98,7 +98,17 @@ function fixture(options = {}) {
   return { load, storage, events, route, original, settings: () => settings, listeners, routeListeners, headerListeners, browser }
 }
 
-const response = data => ({ ok: true, json: async () => data })
+const response = data => new Response(JSON.stringify(data))
+// A body that fails like a real fetch body when its request is aborted.
+// It is pulled only on demand, so pulls count the chunks actually read.
+const streamResponse = (init, source, headers) => new Response(new ReadableStream({
+  start(controller) {
+    init.signal.addEventListener('abort', () => {
+      try { controller.error(new Error('The operation was aborted')) } catch (error) { /* Already closed. */ }
+    })
+  },
+  ...source,
+}, { highWaterMark: 0 }), { headers })
 
 for (const firefox of [false, true]) {
   test(`all core APIs use added mirrors after built-in failures and restore routes: Firefox=${firefox}`, async () => {
@@ -453,7 +463,7 @@ for (const [firefox, failure] of [false, true].flatMap(firefox =>
         if (failure === 'network') throw new Error('network')
         if (failure === 'http') return { ok: false, status: 503 }
         if (failure === 'invalid') return response({})
-        if (failure === 'json') return { ok: true, json: async () => { throw new Error('JSON') } }
+        if (failure === 'json') return new Response('{')
         return new Promise((resolve, reject) => init.signal.addEventListener('abort', () => reject(new Error('timeout'))))
       }
       assert.equal(route('service.example'), 'HTTPS retry.example:443')
@@ -782,12 +792,73 @@ test('an unresponsive mirror fails before the full request deadline', async () =
   assert.equal(state.storage.serviceRouteSnapshot, undefined)
 })
 
-test('service deadline reports a timeout while reading JSON', async () => {
-  const state = fixture({ fastTimeout: true, fetch: async (url, init) => ({ ok: true,
-    json: () => new Promise((resolve, reject) => init.signal.addEventListener('abort', () => reject(new Error('The operation was aborted')))),
-  }) })
-  await assert.rejects(state.load('service-request').requestService('https://registry.example/list', Array.isArray, { allowProxyRetry: false }), /registry.example\/list: DIRECT: JSON parsing: Timeout after 60 seconds/)
+test('a download that stops delivering data fails before the full request deadline', async () => {
+  let sent = false
+  const state = fixture({ timeoutScale: 0.001, fetch: async (url, init) => streamResponse(init, { pull(controller) {
+    if (sent) return new Promise(() => {})
+    sent = true
+    return controller.enqueue(new TextEncoder().encode('["first.example",'))
+  } }) })
+  await assert.rejects(state.load('service-request').requestService('https://registry.example/list', Array.isArray, { allowProxyRetry: false }),
+    /registry.example\/list: DIRECT: download: Timeout: no data after 15 seconds/)
   assert.equal(state.storage.serviceRouteSnapshot, undefined)
+})
+
+test('a slow download completes while data keeps arriving', async () => {
+  // Scaled timers: 75 ms without data stops the download; this one takes 500 ms.
+  const names = Array.from({ length: 50 }, (_, index) => `slow${index}.example`)
+  const chunks = JSON.stringify(names).match(/[^,]+,?/g)
+  const state = fixture({ timeoutScale: 0.005, fetch: async (url, init) => streamResponse(init, { async pull(controller) {
+    await new Promise(resolve => setTimeout(resolve, 10))
+    if (init.signal.aborted) return
+    controller.enqueue(new TextEncoder().encode(chunks.shift()))
+    if (chunks.length === 0) controller.close()
+  } }) })
+  const { data } = await state.load('service-request').requestService('https://registry.example/list', Array.isArray, { allowProxyRetry: false })
+  assert.deepEqual([...data], names)
+})
+
+test('a download that never ends is cut by the full request deadline', async () => {
+  const state = fixture({ timeoutScale: 0.002, fetch: async (url, init) => streamResponse(init, { async pull(controller) {
+    await new Promise(resolve => setTimeout(resolve, 5))
+    if (!init.signal.aborted) controller.enqueue(new TextEncoder().encode(' '))
+  } }) })
+  await assert.rejects(state.load('service-request').requestService('https://registry.example/list', Array.isArray, { allowProxyRetry: false }),
+    /registry.example\/list: DIRECT: download: Timeout after 180 seconds/)
+})
+
+test('an oversized response stops at the size limit and the rest is not downloaded', async () => {
+  const megabyte = new Uint8Array(1024 * 1024).fill(32)
+  let pulled = 0
+  let cancelled = false
+  const state = fixture({ fetch: async (url, init) => streamResponse(init, {
+    pull(controller) { if (++pulled > 120) controller.close(); else controller.enqueue(megabyte) },
+    cancel() { cancelled = true },
+  }) })
+  await assert.rejects(state.load('service-request').requestService('https://registry.example/list', Array.isArray, { allowProxyRetry: false }),
+    /registry.example\/list: DIRECT: download: Response is too large/)
+  assert.equal(pulled, 101)
+  assert.equal(cancelled, true)
+})
+
+test('a response that declares a size above the limit is rejected without reading its body', async () => {
+  let pulled = 0
+  const state = fixture({ fetch: async (url, init) => streamResponse(init, {
+    pull(controller) { pulled++; controller.enqueue(new TextEncoder().encode('[]')); controller.close() },
+  }, { 'content-length': String(3 * 1024 ** 3) }) })
+  await assert.rejects(state.load('service-request').requestService('https://registry.example/list', Array.isArray, { allowProxyRetry: false }),
+    /registry.example\/list: DIRECT: download: Response is too large/)
+  assert.equal(pulled, 0)
+})
+
+test('a response split inside a character is decoded and parsed', async () => {
+  const bytes = new TextEncoder().encode('["пример.рф"]')
+  const parts = [bytes.subarray(0, 3), bytes.subarray(3)]
+  const state = fixture({ fetch: async (url, init) => streamResponse(init, {
+    pull(controller) { controller.enqueue(parts.shift()); if (parts.length === 0) controller.close() },
+  }) })
+  const { data } = await state.load('service-request').requestService('https://registry.example/list', Array.isArray, { allowProxyRetry: false })
+  assert.deepEqual([...data], ['пример.рф'])
 })
 
 test('settings cancellation is distinct from a service timeout', async () => {
@@ -1410,7 +1481,7 @@ for (const endpoint of ['config', 'domains']) {
           attempts++
           if (['404', '410'].includes(failure)) return { ok: false, status: Number(failure) }
           if (failure === 'network') throw new Error('offline')
-          if (failure === 'json') return { ok: true, json: async () => { throw new Error('Invalid JSON') } }
+          if (failure === 'json') return new Response('{')
           if (failure === 'invalid') return response(endpoint === 'config' ? [] : {})
           return new Promise((resolve, reject) => init.signal.addEventListener('abort', () => reject(new Error('aborted'))))
         }
@@ -1611,12 +1682,14 @@ test('registry HEAD checks preserve domain storage and clear previous errors', a
   const custom = 'https://custom.example/list'
   const state = fixture({ storage: { currentRegionCode: 'RU' }, fetch: async (url, init) => {
     calls.push([url, init.method])
-    return { ok: true, headers: { get: () => '"1"' }, json: async () => {
-      assert.notEqual(init.method, 'HEAD')
-      if (url.includes('/api/config/')) return { customRegistryUrl: custom }
-      if (url.includes('disseminators')) return []
-      return url === custom ? [{ domains: ['custom.example'] }] : ['primary.example']
-    } }
+    if (init.method === 'HEAD') {
+      return { ok: true, headers: { get: name => name === 'etag' ? '"1"' : null },
+        get body() { return assert.fail('A HEAD response body was read') } }
+    }
+    let data = url === custom ? [{ domains: ['custom.example'] }] : ['primary.example']
+    if (url.includes('/api/config/')) data = { customRegistryUrl: custom }
+    if (url.includes('disseminators')) data = []
+    return new Response(JSON.stringify(data), { headers: { etag: '"1"' } })
   } })
   const sync = () => state.load('server').synchronizeInBackground({ syncProxy: false })
   await sync()
@@ -1659,7 +1732,7 @@ test('a missing registry proceeds to its next mirror without a proxy retry', asy
     return url.includes('ctreserve') ? { ok: false, status: 404 } : response(['good.example'])
   } })
   const result = await state.load('service-mirrors').requestMirroredService({}, 'registry', Array.isArray, { countryCode: 'RU' })
-  assert.deepEqual(result.data, ['good.example'])
+  assert.deepEqual([...result.data], ['good.example'])
   assert.equal(calls.length, 2)
   assert.match(calls[1], /109\.61\.17\.39/)
   assert.equal(state.events.includes('knock'), false)

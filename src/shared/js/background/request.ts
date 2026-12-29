@@ -13,6 +13,41 @@ export interface RegistryResponse<T = string> {
   finalUrl?: string
 }
 
+const tooLarge = () =>
+  requestError('Response is too large', { code: 'invalid-response' })
+
+// Read the body in chunks, so an oversized response stops at the limit
+// instead of filling memory. The limit applies to decoded bytes.
+export const readBody = async (
+  response: Response, maxBytes: number, onChunk?: () => void,
+) => {
+  if (Number(response.headers?.get('content-length')) > maxBytes) {
+    throw tooLarge()
+  }
+  if (!response.body) {
+    throw requestError('Response has no body', { code: 'invalid-response' })
+  }
+  const reader = response.body.getReader()
+  const decoder = new TextDecoder()
+  let size = 0
+  let text = ''
+
+  while (true) {
+    const { done, value } = await reader.read()
+
+    if (done) {
+      return text + decoder.decode()
+    }
+    size += value.byteLength
+    if (size > maxBytes) {
+      await reader.cancel().catch(() => {})
+      throw tooLarge()
+    }
+    onChunk?.()
+    text += decoder.decode(value, { stream: true })
+  }
+}
+
 // Keep the deadline active until the entire response has been read.
 const readText = async (url: string, {
   timeout = 15000, signal, maxBytes = 32 * 1024 * 1024,
@@ -50,29 +85,9 @@ const readText = async (url: string, {
     if (options.method === 'HEAD') {
       return headers
     }
-    if (!response.body) {
-      throw requestError('Response has no body', { code: 'invalid-response' })
-    }
-    const reader = response.body.getReader()
-    const decoder = new TextDecoder()
-    let size = 0
-    let text = ''
+    const text = await readBody(response, maxBytes)
 
-    while (true) {
-      const { done, value } = await reader.read()
-
-      if (done) {
-        text += decoder.decode()
-        return metadata ? { data: text, ...headers } : text
-      }
-      size += value.byteLength
-      if (size > maxBytes) {
-        throw requestError('Response is too large', {
-          code: 'invalid-response',
-        })
-      }
-      text += decoder.decode(value, { stream: true })
-    }
+    return metadata ? { data: text, ...headers } : text
   } catch (error) {
     clearTimeout(timer)
     await stop(error)

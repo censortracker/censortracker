@@ -44,6 +44,11 @@ test('reject HTTP errors and limit actual bytes without Content-Length', async (
     url => assert.rejects(requestText(url, { maxBytes: 6 }), /too large/))
 })
 
+test('reject a declared Content-Length above the limit before the body arrives', async () => {
+  await serverTest((req, res) => { res.writeHead(200, { 'Content-Length': 8 }); res.flushHeaders() },
+    url => assert.rejects(requestText(url, { maxBytes: 6, timeout: 2000 }), /too large/))
+})
+
 test('decode Unicode across chunks and return a complete response', async () => {
   await serverTest((req, res) => {
     const bytes = Buffer.from('пример.рф')

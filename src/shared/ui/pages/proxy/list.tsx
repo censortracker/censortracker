@@ -44,6 +44,20 @@ export const ProxyList = ({ hidden }: { hidden: boolean }) => {
   const [revision, setRevision] = useState(0)
   const [page, setPage] = useState(0)
   const [filters, setFilters] = useState<ProxyFilters>({ serverCountry: '', exitCountry: '', sort: '' })
+  // Marks pick rows for deletion. They are not the proxies in use.
+  const [marks, setMarks] = useState<ReadonlySet<string>>(new Set())
+  const mark = (ids: string[], marked: boolean) => setMarks((previous) => {
+    const next = new Set(previous)
+
+    for (const id of ids) {
+      if (marked) {
+        next.add(id)
+      } else {
+        next.delete(id)
+      }
+    }
+    return next
+  })
   // A new key restarts the form from the edited record.
   const edit = (proxy?: ManagedProxy) => {
     setEditing(proxy)
@@ -56,6 +70,9 @@ export const ProxyList = ({ hidden }: { hidden: boolean }) => {
       await refresh()
       if (args.operation === 'save' || args.operation === 'remove') {
         edit()
+      }
+      if (args.operation === 'remove') {
+        mark(args.ids, false)
       }
     } catch {
       setError(true)
@@ -74,6 +91,13 @@ export const ProxyList = ({ hidden }: { hidden: boolean }) => {
   const visible = filterProxies(catalog, checks, filters)
   const lastPage = Math.max(0, Math.floor((visible.length - 1) / PAGE_SIZE))
   const currentPage = Math.max(0, Math.min(page, lastPage))
+  const rows = visible.slice(
+    currentPage * PAGE_SIZE, (currentPage + 1) * PAGE_SIZE,
+  )
+  const pageIds = rows.map(({ id }) => id).filter((id) => id !== 'builtin')
+  // Marks of proxies deleted elsewhere do not count.
+  const markedIds = (value?.proxies || []).map(({ id }) => id)
+    .filter((id) => marks.has(id))
   const countries = (field: CountryField) => {
     const codes = new Set(catalog.map(({ id }) => checkedCountry(checks[id],
       field)))
@@ -140,13 +164,31 @@ export const ProxyList = ({ hidden }: { hidden: boolean }) => {
       <div class={styles['proxy-table-scroll']} tabIndex={0} role="region" aria-labelledby="proxyManageTitle">
         <table class={styles['proxy-table']}>
           <thead><tr>{['proxySelected', 'proxyName', 'proxyAddress', 'proxyCheckResult', 'proxyActions']
-            .map((key) => <th key={key}>{getMessage(key)}</th>)}</tr></thead>
-          <tbody id="proxyRows">{visible.slice(currentPage * PAGE_SIZE, (currentPage + 1) * PAGE_SIZE).map((proxy) =>
+            .map((key) => <th key={key}>{getMessage(key)}</th>)}
+          <th><input type="checkbox" id="proxyMarkPage"
+            title={getMessage('proxyMarkPage')}
+            aria-label={getMessage('proxyMarkPage')}
+            checked={pageIds.length > 0 &&
+              pageIds.every((id) => marks.has(id))}
+            disabled={busy || pageIds.length === 0}
+            onChange={(event) =>
+              mark(pageIds, event.currentTarget.checked)} /></th></tr></thead>
+          <tbody id="proxyRows">{rows.map((proxy) =>
             <ProxyRow key={proxy.id} proxy={proxy} check={checks[proxy.id]}
-              selected={selected.has(proxy.id)}
+              selected={selected.has(proxy.id)} marked={marks.has(proxy.id)}
               busy={busy} run={execute}
-              edit={edit} />)}</tbody>
+              edit={edit} mark={mark} />)}</tbody>
         </table>
+      </div>
+      <div class={styles['settings-actions']}>
+        <button type="button" id="proxyRemoveMarked" disabled={busy || markedIds.length === 0} onClick={() => {
+          // Marks stay on other pages and under filters:
+          // the prompt gives the full count.
+          // eslint-disable-next-line no-alert
+          if (window.confirm(getMessage('proxyRemoveMarkedConfirm', String(markedIds.length)))) {
+            execute({ operation: 'remove', ids: markedIds })
+          }
+        }}>{getMessage('proxyRemoveMarked', String(markedIds.length))}</button>
       </div>
       <p id="proxyNoMatches" class={styles['main-page__about']} hidden={visible.length > 0}>
         {getMessage('proxyNoMatches')}

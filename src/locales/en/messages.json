@@ -826,7 +826,7 @@
     "message": "Registry updates"
   },
   "registryUpdateIntervalDesc": {
-    "message": "How often the extension downloads registry updates while it and proxy use are enabled. Turning updates off keeps the registry that is already downloaded."
+    "message": "How often the extension downloads registry updates while it and proxy use are enabled. Turning updates off keeps the registry that is already downloaded and refreshes it once every two weeks."
   },
   "registryUpdateInterval0": {
     "message": "Disabled"

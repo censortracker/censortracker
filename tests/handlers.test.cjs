@@ -74,7 +74,9 @@ test('startup checks the local proxy before it applies routing', async () => {
 
 test('browser startup applies stored routing, then refreshes the registry', async () => {
   const sync = Promise.withResolvers()
-  const state = fixture({}, {}, { server: { synchronize: () => {
+  const options = []
+  const state = fixture({}, {}, { server: { synchronize: value => {
+    options.push(value)
     state.events.push('sync')
     return sync.promise
   } } })
@@ -85,6 +87,17 @@ test('browser startup applies stored routing, then refreshes the registry', asyn
   sync.resolve()
   await new Promise(resolve => setImmediate(resolve))
   assert.deepEqual(state.events.slice(-3), ['apply', 'sync', 'apply'])
+  assert.deepEqual(plain(options), [{ syncRegistry: 'due' }])
+})
+
+test('the registry alarm asks for a due-only registry sync', async () => {
+  const options = []
+  const state = fixture({ registryUpdateInterval: 0 }, {}, {
+    server: { synchronize: async value => { options.push(value) } },
+  })
+  await state.handlers.handleOnAlarm({ name: 'updateRegistry' })
+  assert.deepEqual(plain(options), [{ syncProxy: false, syncRegistry: 'due' }])
+  assert.deepEqual(state.events.slice(-1), ['apply'])
 })
 
 test('the mirror alarm starts a refresh', async () => {
@@ -320,11 +333,11 @@ test('startup schedules hourly tasks and replaces old persisted periods', async 
   assert.ok([...alarms.values()].every(alarm => alarm.periodInMinutes === 60))
 })
 
-test('registry updates follow the chosen period and stop when disabled', async () => {
+test('registry updates follow the chosen period; disabled updates check daily', async () => {
   for (const [interval, expected] of [
     [undefined, [['schedule', [{ name: 'updateRegistry', minutes: 60 }]]]],
     [180, [['schedule', [{ name: 'updateRegistry', minutes: 180 }]]]],
-    [0, [['clear', 'updateRegistry']]],
+    [0, [['schedule', [{ name: 'updateRegistry', minutes: 1440 }]]]],
     [45, [['clear', 'updateRegistry']]],
   ]) {
     const state = fixture({ registryUpdateInterval: interval }, {}, {
@@ -342,7 +355,7 @@ test('changing the update period reschedules without touching proxy routing', as
   await state.handlers.handleStorageChanged({ registryUpdateInterval: { newValue: 0 } }, 'sync')
   assert.deepEqual(state.events, [])
   await state.handlers.handleStorageChanged({ registryUpdateInterval: { oldValue: 60, newValue: 0 } }, 'local')
-  assert.deepEqual(plain(state.events), [['clear', 'updateRegistry']])
+  assert.deepEqual(plain(state.events), [['schedule', [{ name: 'updateRegistry', minutes: 1440 }]]])
   state.events.length = 0
   state.storage.registryUpdateInterval = 1440
   await state.handlers.handleStorageChanged({ registryUpdateInterval: { newValue: 1440 }, useProxy: { newValue: true } }, 'local')
@@ -356,7 +369,7 @@ test('registry and proxy list alarms synchronize only their own data', async () 
   await state.handlers.handleOnAlarm({ name: 'updateRegistry' })
   await state.handlers.handleOnAlarm({ name: 'setProxy' })
   assert.deepEqual(plain(state.events), [
-    ['sync', { syncProxy: false }], 'apply', ['sync', { syncRegistry: false }], 'apply',
+    ['sync', { syncProxy: false, syncRegistry: 'due' }], 'apply', ['sync', { syncRegistry: false }], 'apply',
   ])
   state.events.length = 0
   state.storage.useProxy = false

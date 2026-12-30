@@ -6,13 +6,17 @@ import type { ProxyListAction } from 'Background/proxy-list'
 import type { ManagedProxy } from 'Background/proxy-record'
 import { proxyAuthSupported } from 'Background/proxy-record'
 
-export const ProxyRow = ({ proxy, check, selected, busy, run, edit }: {
+export const ProxyRow = ({
+  proxy, check, selected, marked, busy, run, edit, mark,
+}: {
   proxy: ManagedProxy
   check?: ProxyCheck
   selected: boolean
+  marked: boolean
   busy: boolean
   run: (action: ProxyListAction) => void
   edit: (proxy: ManagedProxy) => void
+  mark: (ids: string[], marked: boolean) => void
 }) => {
   let address = proxy.host ? `${proxy.protocol} ${proxy.host}:${proxy.port}`
     : getMessage('proxyUnavailable')
@@ -64,5 +68,9 @@ export const ProxyRow = ({ proxy, check, selected, busy, run, edit }: {
         {getMessage('proxyDelete')}
       </button>
     </>}</td>
+    <td>{proxy.id !== 'builtin' && <input type="checkbox" name="proxyMark" checked={marked} disabled={busy}
+      aria-label={getMessage('proxyMarkOne', proxy.name)}
+      onChange={(event) =>
+        mark([proxy.id], event.currentTarget.checked)} />}</td>
   </tr>
 }

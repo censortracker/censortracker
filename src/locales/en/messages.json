@@ -185,6 +185,18 @@
   "proxyRemoveConfirm": {
     "message": "Delete all $1 matching custom proxies on all pages, including selected proxies? The built-in proxy will not be deleted."
   },
+  "proxyMarkPage": {
+    "message": "Mark all custom proxies on this page"
+  },
+  "proxyMarkOne": {
+    "message": "Mark for deletion: $1"
+  },
+  "proxyRemoveMarked": {
+    "message": "Delete marked ($1)"
+  },
+  "proxyRemoveMarkedConfirm": {
+    "message": "Delete marked custom proxies: $1? This includes proxies marked on other pages, hidden by filters or selected for use."
+  },
   "proxyRecoveryEnabled": {
     "message": "Allow background IP checks for failed selected proxies (every five minutes). Proxies with saved credentials are not retried automatically."
   },

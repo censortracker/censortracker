@@ -32,6 +32,8 @@ export interface SettingsData {
   currentRegionName: string
   customProxyProtocol: string
   customProxyServerURI: string
+  // The managed proxy to ask the service for, as host:port.
+  preferredProxy: string
 }
 
 export const settingsDefaults: SettingsData = {
@@ -55,6 +57,7 @@ export const settingsDefaults: SettingsData = {
   currentRegionName: '',
   customProxyProtocol: 'HTTPS',
   customProxyServerURI: '',
+  preferredProxy: '',
 }
 const booleanKeys = new Set(Object.entries(settingsDefaults)
   .filter(([, value]) => typeof value === 'boolean').map(([key]) => key))
@@ -117,6 +120,13 @@ export const validateSettings = (input: unknown) => {
     } else if (key === 'customProxyServerURI') {
       if (value !== '') {
         parseProxyAddress(value)
+      }
+    } else if (key === 'preferredProxy') {
+      if (value !== '') {
+        const { host, port } = parseProxyAddress(value)
+
+        result[key] = `${host}:${port}`
+        continue
       }
     } else if (key === 'customProxyProtocol') {
       valid = typeof value === 'string' && proxyProtocols.includes(value)
